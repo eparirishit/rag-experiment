@@ -1,0 +1,14 @@
+langchain
+langchain-chroma 
+langchain-core
+langchain-community
+langchain-openai
+pandas
+openpyxl
+tiktoken
+chromadb
+python-dotenv
+pydantic
+pydantic-settings
+chainlit
+rank_bm25
