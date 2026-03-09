@@ -1,19 +1,35 @@
+"""
+Main entry point for Inclusion Agent System.
+
+Supports:
+- ingest: Parse Excel files and upload to ChromaDB
+- chat: Interactive CLI chat using ChromaDB + OpenAI/Azure
+"""
 import sys
 import argparse
+from dotenv import load_dotenv
+
+# Load .env early so credentials are available via os.getenv()
+load_dotenv()
+
+from src.config import settings, setup_langsmith
 from src.ingestion.loader import ExcelLoader
 from src.retrieval.store import VectorStoreManager
 from src.generation.chain import ConstructionRAG
 from src.logging_config import setup_logging, get_logger
 
-# Initialize logging at startup
+# Initialize logging and LangSmith at startup
 setup_logging(log_level="DEBUG", log_to_file=True)
+setup_langsmith()
 logger = get_logger(__name__)
 
+
 def run_ingest():
+    """Parse Excel files and upload to ChromaDB using ExcelLoader + SmartChunker."""
     logger.info("=" * 80)
     logger.info("STARTING DATA INGESTION PROCESS")
     logger.info("=" * 80)
-    print("🏗️  Starting Data Ingestion...")
+    print("Starting Data Ingestion...")
     
     try:
         loader = ExcelLoader()
@@ -21,7 +37,7 @@ def run_ingest():
         
         if not docs:
             logger.warning("No documents found to ingest")
-            print("⚠️  No documents found. Check your 'data/' folder.")
+            print("No documents found. Check your 'data/' folder.")
             return
         
         logger.info(f"Loaded {len(docs)} total documents")
@@ -31,17 +47,19 @@ def run_ingest():
         logger.info("Ingestion process completed successfully")
     except Exception as e:
         logger.error(f"Fatal error during ingestion: {str(e)}", exc_info=True)
-        print(f"❌ Ingestion failed: {e}")
+        print(f"Ingestion failed: {e}")
         sys.exit(1)
 
+
 def run_chat():
+    """Run interactive CLI chat using ChromaDB + OpenAI/Azure."""
     logger.info("=" * 80)
     logger.info("STARTING CHAT INTERFACE")
     logger.info("=" * 80)
     
     try:
         rag = ConstructionRAG()
-        print("\n💬 Construction Assistant Ready")
+        print("\nConstruction Assistant Ready")
         print("=" * 60)
         print("Type your questions below (or 'exit' to quit)")
         print("All detailed logs are saved to logs/")
@@ -51,7 +69,7 @@ def run_chat():
         while True:
             query = input("\n\nYou: ")
             if query.lower() in ["exit", "q", "quit"]:
-                print("\n👋 Goodbye!")
+                print("\nGoodbye!")
                 logger.info("User exited chat")
                 break
             
@@ -64,18 +82,20 @@ def run_chat():
             try:
                 for chunk in rag.generate_response(query):
                     print(chunk, end="", flush=True)
-                print()  # New line after response
+                print()
                 logger.info("Response completed")
             except Exception as e:
                 logger.error(f"Error processing query: {str(e)}", exc_info=True)
-                print(f"\n❌ Error occurred. Check logs/rag_*.log for details")
+                print(f"\nError occurred. Check logs/rag_*.log for details")
+                
     except Exception as e:
         logger.error(f"Fatal error in chat interface: {str(e)}", exc_info=True)
-        print(f"❌ Chat failed. Check logs for details.")
+        print(f"Chat failed: {e}")
         sys.exit(1)
 
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Inclusion Agent with ChromaDB + OpenAI/Azure")
     parser.add_argument("mode", choices=["ingest", "chat"], help="Run 'ingest' to load data or 'chat' to talk.")
     args = parser.parse_args()
     

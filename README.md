@@ -1,141 +1,123 @@
-# 🏗️ Construction RAG Assistant
+# 🏗️ Inclusion Agent Assistant
 
 A Retrieval-Augmented Generation (RAG) system for querying construction project documentation, subcontractor scopes, and project inclusions/exclusions.
 
 ## 📋 Features
 
-- **Intelligent Query Routing** - Automatically detects metadata filters from natural language
-- **Conversation Memory** - Remembers context for follow-up questions
-- **Source Citations** - Shows relevance scores and source documents
-- **Streaming Responses** - Real-time response generation
-- **Chainlit UI** - Modern chat interface with dark theme
+- **ChromaDB** - Local vector storage with hybrid search (semantic + BM25 keyword)
+- **OpenAI** - Embeddings (text-embedding-3-small) and LLM generation (GPT-4o)
+- **LangSmith** - Observability and tracing for debugging
+- **ChatKit UI** - Modern React-based chat interface with streaming
+- **Source Citations** - Shows relevant sources for each answer
 
 ## 🚀 Quick Start
 
 ### 1. Installation
 
 ```bash
-# Clone and setup
 cd rag
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install Python dependencies with uv
+uv sync
+
+# Install frontend dependencies (optional, for web UI)
+cd frontend && npm install && cd ..
 ```
 
 ### 2. Configuration
 
-Create a `.env` file:
-```env
-OPENAI_API_KEY=your-api-key-here
+Set your OpenAI API key:
+```bash
+# Option A: Environment variable
+export OPENAI_API_KEY=sk-...
+
+# Option B: .env file
+echo "OPENAI_API_KEY=sk-..." > .env
+```
+
+**(Optional) Enable LangSmith observability:**
+```bash
+export LANGCHAIN_API_KEY=lsv2_...
+export LANGCHAIN_PROJECT=inclusion-agent  # optional
 ```
 
 ### 3. Ingest Data
 
-Place your Excel files in `data/` folder, then:
+Place Excel files in `data/` directory, then run:
+
 ```bash
-python main.py ingest
+uv run python main.py ingest
 ```
 
-### 4. Run Chat Interface
+### 4. Run the Application
 
-**Option A: Chainlit (Recommended)**
+**CLI Mode:**
 ```bash
-chainlit run app.py
+uv run python main.py chat
 ```
-Opens at `http://localhost:8000`
 
-**Option B: CLI**
+**Web UI Mode:**
 ```bash
-python main.py chat
+# Terminal 1 - Backend
+uv run uvicorn src.api.server:app --reload --port 8000
+
+# Terminal 2 - Frontend
+cd frontend && npm run dev
 ```
+Opens at `http://localhost:5173`
 
 ## 📁 Project Structure
 
 ```
 rag/
-├── app.py                  # Chainlit chat interface
-├── main.py                 # CLI entry point
-├── requirements.txt
-├── .env                    # API keys (not in git)
-├── data/                   # Excel files to ingest
-├── chroma_db/              # Vector database
-├── logs/                   # Application logs
-└── src/
-    ├── config.py           # Settings and configuration
-    ├── logging_config.py   # Logging setup
-    ├── ingestion/
-    │   ├── loader.py       # Excel data loading
-    │   └── chunker.py      # Document chunking
-    ├── retrieval/
-    │   ├── store.py        # ChromaDB operations
-    │   └── router.py       # Query analysis
-    └── generation/
-        ├── chain.py        # RAG chain
-        └── prompts.py      # All prompt templates
+├── src/
+│   ├── api/                     # FastAPI backend (ChatKit)
+│   ├── config.py                # Settings
+│   ├── retrieval/
+│   │   ├── store.py             # ChromaDB + hybrid search
+│   │   └── router.py            # Query routing
+│   └── generation/
+│       └── chain.py             # RAG chain (search + LLM)
+├── frontend/                    # React ChatKit UI
+├── main.py                      # CLI entry point
+├── data/                        # Excel files to ingest
+├── chroma_db/                   # Vector database
+└── logs/                        # Application logs
 ```
 
 ## ⚙️ Configuration
 
-Edit `src/config.py` to customize:
+Edit `src/config.py`:
 
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `LLM_MODEL` | `gpt-4o` | OpenAI model for generation |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Embedding model |
-| `RETRIEVAL_K` | `10` | Documents to retrieve per query |
-| `CHUNK_SIZE_LIMIT` | `3000` | Max tokens per chunk |
-| `BATCH_SIZE` | `500` | Ingestion batch size |
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `OPENAI_MODEL` | Chat model | gpt-4o |
+| `OPENAI_EMBEDDING_MODEL` | Embedding model | text-embedding-3-small |
+| `COLLECTION_NAME` | ChromaDB collection | construction_docs |
+| `RETRIEVAL_K` | Documents per query | 10 |
 
-### Column Mapping
+**Environment Variables:**
 
-Customize Excel column names in `COLUMN_MAPPING`:
-```python
-COLUMN_MAPPING = {
-    "project_id": "Project_ID",
-    "project_name": "Project Name",
-    "subcontractor": "Subcontractor",
-    "description": "Description Clean",
-    "inclusions": "Inclusions",
-    "exclusions": "Exclusions",
-}
-```
+| Variable | Description |
+|----------|-------------|
+| `OPENAI_API_KEY` | OpenAI API key (required) |
+| `LANGSMITH_API_KEY` | LangSmith API key (optional) |
+| `LANGSMITH_PROJECT` | LangSmith project name (optional) |
 
 ## 🔍 Example Queries
 
 ```
 "What subcontractors handle metal railings?"
 "Tell me about Atlantic Aluminum's scope"
-"What are the inclusions for project 20.006?"
-"Who handles HVAC on the Chelsea project?"
+"What are the inclusions for project 984673?"
 ```
-
-## 🛠️ Development
-
-### Debug Utilities
-
-```bash
-# Inspect ChromaDB collection
-python -m src.debug_utils inspect
-
-# Test retrieval with filters
-python -m src.debug_utils test "metal railings" --filter project_id=101
-```
-
-### Logs
-
-Logs are saved to `logs/rag_YYYYMMDD_HHMMSS.log` with:
-- Full query details
-- Retrieved documents
-- Filter extraction results
-- Error tracebacks
 
 ## 📦 Dependencies
 
-- **LangChain** - RAG framework
-- **ChromaDB** - Vector database
-- **OpenAI** - Embeddings and LLM
-- **Chainlit** - Chat UI
-- **Pandas** - Excel processing
+- **ChromaDB** - Local vector storage
+- **OpenAI** - Embeddings + chat completions
+- **LangChain** - LLM orchestration
+- **LangSmith** - Observability
+- **OpenAI ChatKit** - Chat UI (React frontend)
+- **FastAPI** - Backend server
 

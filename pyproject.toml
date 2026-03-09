@@ -1,0 +1,28 @@
+[project]
+name = "rag"
+version = "0.1.0"
+description = "RAG system for construction project documentation"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "langchain",
+    "langchain-core",
+    "langchain-community",
+    "langchain-openai",
+    "langchain-chroma",
+    "langchain-text-splitters",
+    "chromadb",
+    "rank-bm25",
+    "pandas",
+    "openpyxl",
+    "tiktoken",
+    "python-dotenv",
+    "pydantic",
+    "pydantic-settings",
+    "openai>=1.14.0",
+    "openai-chatkit>=1.6.0",
+    "langsmith",
+    "keyring",
+    "fastapi>=0.114.1",
+    "uvicorn[standard]>=0.36"
+]
