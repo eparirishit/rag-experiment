@@ -1,5 +1,5 @@
 """
-Centralized Prompt Templates for Construction RAG System.
+Centralized Prompt Templates for Inclusion Agent System.
 
 This module contains all prompt templates used throughout the application:
 - CONSTRUCTION_PROMPT: Basic RAG prompt for CLI usage

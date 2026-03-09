@@ -5,13 +5,14 @@ Analyzes user queries to determine if metadata filters should be applied
 before vector search (e.g., filtering by project_id or subcontractor name).
 """
 from typing import Optional
-import logging
 from pydantic import BaseModel, Field
-from langchain_openai import ChatOpenAI
+from langchain_openai import ChatOpenAI, AzureChatOpenAI
 from src.config import settings
 from src.retrieval.store import VectorStoreManager
 from src.generation.prompts import FILTER_EXTRACTION_PROMPT
 from src.logging_config import get_logger
+from src.embeddings.credentials import CredentialManager
+from src.embeddings.providers import normalize_azure_endpoint
 
 logger = get_logger(__name__)
 
@@ -51,62 +52,40 @@ class SearchFilters(BaseModel):
 
 
 class QueryRouter:
-    def __init__(self):
-        self.llm = ChatOpenAI(model=settings.LLM_MODEL, temperature=0)
-        # Chain the prompt with the LLM and tools
+    def __init__(self, vector_manager=None):
+        """
+        Initialize QueryRouter with optional VectorStoreManager dependency.
+        
+        Args:
+            vector_manager: Optional VectorStoreManager instance. If None, creates new one.
+        """
+        if settings.LLM_PROVIDER == "azure":
+            cred_manager = CredentialManager()
+            creds = cred_manager.get_azure_credentials()
+            base_url = normalize_azure_endpoint(creds["base_url"])
+            
+            self.llm = AzureChatOpenAI(
+                azure_deployment=settings.LLM_MODEL,
+                azure_endpoint=base_url,
+                api_key=creds["api_key"],
+                api_version=creds.get("api_version", settings.AZURE_OPENAI_API_VERSION),
+                temperature=0
+            )
+            logger.info(f"QueryRouter initialized with Azure OpenAI: {settings.LLM_MODEL}")
+        else:
+            cred_manager = CredentialManager()
+            api_key = cred_manager.get_openai_api_key()
+            
+            self.llm = ChatOpenAI(
+                model=settings.LLM_MODEL,
+                openai_api_key=api_key,
+                temperature=0
+            )
+            logger.info(f"QueryRouter initialized with OpenAI: {settings.LLM_MODEL}")
+        
         self.filter_chain = FILTER_EXTRACTION_PROMPT | self.llm.bind_tools([SearchFilters])
-        self.vector_manager = VectorStoreManager()
-        logger.info("QueryRouter initialized")
-
-    def get_retriever_for_query(self, query: str):
-        """Analyzes query -> Returns a Retriever with or without filters."""
-        logger.info(f"Analyzing query: '{query}'")
-        
-        # Invoke LLM to find filters
-        try:
-            response = self.filter_chain.invoke({"query": query})
-            logger.debug(f"LLM response: {response}")
-            logger.debug(f"Tool calls: {response.tool_calls}")
-        except Exception as e:
-            logger.error(f"Error extracting filters: {str(e)}", exc_info=True)
-            return self.vector_manager.get_retriever(search_kwargs={"k": 5})
-        
-        filters = {}
-
-        if response.tool_calls:
-            args = response.tool_calls[0]['args']
-            logger.debug(f"Extracted args: {args}")
-            
-            if args.get('project_id'):
-                filters['project_id'] = str(args['project_id'])
-                logger.info(f"Filter detected: Project ID = {args['project_id']}")
-            
-            if args.get('subcontractor'):
-                filters['subcontractor'] = str(args['subcontractor'])
-                logger.info(f"Filter detected: Subcontractor = {args['subcontractor']}")
-        else:
-            logger.info("No filters detected - using standard retrieval")
-
-        # Return configured retriever
-        if filters:
-            logger.info(f"Creating filtered retriever with: {filters}")
-            retriever = self.vector_manager.get_retriever(search_kwargs={"k": 5, "filter": filters})
-        else:
-            logger.info("Creating standard retriever (no filters)")
-            retriever = self.vector_manager.get_retriever(search_kwargs={"k": 5})
-        
-        # Test retrieval only in DEBUG mode to avoid double retrieval in production
-        if logger.isEnabledFor(logging.DEBUG):
-            try:
-                test_docs = retriever.invoke(query)
-                logger.debug(f"[DEBUG] Test retrieval: {len(test_docs)} documents")
-                for i, doc in enumerate(test_docs):
-                    logger.debug(f"[DEBUG] Doc {i+1} metadata: {doc.metadata}")
-                    logger.debug(f"[DEBUG] Doc {i+1} preview: {doc.page_content[:200]}...")
-            except Exception as e:
-                logger.error(f"Error during test retrieval: {str(e)}", exc_info=True)
-        
-        return retriever
+        self.vector_manager = vector_manager or VectorStoreManager()
+        logger.info("QueryRouter initialization complete")
 
     def get_filters_for_query(self, query: str) -> dict:
         """
@@ -132,7 +111,6 @@ class QueryRouter:
         if response.tool_calls:
             args = response.tool_calls[0]['args']
             
-            # Map of filter field names
             filter_fields = [
                 ('project_id', 'project_id'),
                 ('project_name', 'project_name'),

@@ -1,21 +1,55 @@
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnablePassthrough
-from langchain_openai import ChatOpenAI
+from langchain_openai import ChatOpenAI, AzureChatOpenAI
 from src.config import settings
 from src.generation.prompts import CONSTRUCTION_PROMPT
 from src.retrieval.router import QueryRouter
 from src.retrieval.store import VectorStoreManager
 from src.logging_config import get_logger
+from src.embeddings.credentials import CredentialManager
+from src.embeddings.providers import normalize_azure_endpoint
 
 logger = get_logger(__name__)
 
 class ConstructionRAG:
-    def __init__(self):
-        self.router = QueryRouter()
-        self.vector_manager = VectorStoreManager()
-        self.llm = ChatOpenAI(model=settings.LLM_MODEL, temperature=0.2)
-        self._last_retrieved_docs = []  # Store for metadata display
+    def __init__(self, vector_manager=None):
+        """
+        Initialize ConstructionRAG with optional VectorStoreManager dependency.
+        
+        Args:
+            vector_manager: Optional VectorStoreManager instance. If None, creates new one.
+        """
+        self.vector_manager = vector_manager or VectorStoreManager()
+        self.router = QueryRouter(vector_manager=self.vector_manager)
+        self.llm = self._initialize_llm()
+        self._last_retrieved_docs = []
         logger.info(f"ConstructionRAG initialized with model: {settings.LLM_MODEL}")
+
+    def _initialize_llm(self):
+        """Initialize the LLM based on configured provider."""
+        if settings.LLM_PROVIDER == "azure":
+            cred_manager = CredentialManager()
+            creds = cred_manager.get_azure_credentials()
+            base_url = normalize_azure_endpoint(creds["base_url"])
+            
+            logger.info(f"Initializing Azure Chat OpenAI: {settings.LLM_MODEL}")
+            return AzureChatOpenAI(
+                azure_deployment=settings.LLM_MODEL,
+                azure_endpoint=base_url,
+                api_key=creds["api_key"],
+                api_version=creds.get("api_version", settings.AZURE_OPENAI_API_VERSION),
+                temperature=settings.LLM_TEMPERATURE,
+            )
+        else:
+            cred_manager = CredentialManager()
+            api_key = cred_manager.get_openai_api_key()
+            
+            logger.info(f"Initializing OpenAI Chat: {settings.LLM_MODEL}")
+            return ChatOpenAI(
+                model=settings.LLM_MODEL,
+                openai_api_key=api_key,
+                temperature=settings.LLM_TEMPERATURE,
+            )
 
     def generate_response(self, user_query: str, show_sources: bool = True):
         """
@@ -28,10 +62,8 @@ class ConstructionRAG:
         logger.info(f"Processing query: '{user_query}'")
         
         try:
-            # 1. Get filter info from router
             filters = self.router.get_filters_for_query(user_query)
             
-            # 2. Retrieve documents with relevance scores
             docs_with_scores = self.vector_manager.similarity_search_with_scores(
                 query=user_query,
                 k=settings.RETRIEVAL_K,
@@ -45,11 +77,9 @@ class ConstructionRAG:
                 yield "I cannot find that information in the database."
                 return
             
-            # 3. Format context for LLM
             docs = [doc for doc, score in docs_with_scores]
             context = self._format_docs(docs)
             
-            # 4. Build and execute chain
             chain = (
                 {"context": lambda x: context, "question": RunnablePassthrough()}
                 | CONSTRUCTION_PROMPT
@@ -60,7 +90,6 @@ class ConstructionRAG:
             logger.info("Executing chain and streaming response")
             yield from chain.stream(user_query)
             
-            # 5. Yield source metadata if requested
             if show_sources and docs_with_scores:
                 yield from self._format_sources(docs_with_scores)
                 
@@ -75,7 +104,6 @@ class ConstructionRAG:
             logger.warning("No documents retrieved!")
             return "No relevant information found in the database."
         
-        # Log retrieved documents for debugging
         for i, doc in enumerate(docs):
             logger.debug(f"Doc {i+1} metadata: {doc.metadata}")
             logger.debug(f"Doc {i+1} content preview: {doc.page_content[:150]}...")
@@ -88,13 +116,12 @@ class ConstructionRAG:
     def _format_sources(self, docs_with_scores):
         """Format source documents with metadata and relevance scores."""
         yield "\n\n" + "─" * 50
-        yield "\n📚 **Sources** (Relevance Scores):\n"
+        yield "\n**Sources** (Relevance Scores):\n"
         
-        seen = set()  # Deduplicate by project + subcontractor
+        seen = set()
         for i, (doc, score) in enumerate(docs_with_scores, 1):
             meta = doc.metadata
             
-            # Create unique key for deduplication
             key = (
                 meta.get('project_id', meta.get('project_number', 'Unknown')),
                 meta.get('subcontractor', 'Unknown')
@@ -104,18 +131,16 @@ class ConstructionRAG:
                 continue
             seen.add(key)
             
-            # Format relevance as percentage
             relevance_pct = score * 100
             
-            # Extract relevant metadata
             project = meta.get('project_id', meta.get('project_number', 'Unknown'))
             subcontractor = meta.get('subcontractor', 'Unknown').strip()
             source_file = meta.get('source_file', 'Unknown')
             
             yield f"\n  {i}. **{subcontractor}**"
-            yield f"\n     • Project ID: {project}"
-            yield f"\n     • Relevance: {relevance_pct:.1f}%"
-            yield f"\n     • Source: {source_file}"
+            yield f"\n     - Project ID: {project}"
+            yield f"\n     - Relevance: {relevance_pct:.1f}%"
+            yield f"\n     - Source: {source_file}"
         
         yield "\n" + "─" * 50 + "\n"
     
